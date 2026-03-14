@@ -1,0 +1,5 @@
+{
+  "name": "BISNO",
+  "description": "O marketplace digital de Angola. Compre e venda produtos com segurança e rapidez.",
+  "requestFramePermissions": ["camera", "geolocation"]
+}

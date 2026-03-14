@@ -1,0 +1,164 @@
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: {userId}
+// Fields:
+//   - uid: string (required) - User's unique ID
+//   - email: string (required) - User's email
+//   - displayName: string (optional) - User's name
+//   - photoURL: string (optional) - User's photo
+//   - role: string (required) - 'buyer', 'seller', or 'admin'
+//   - phoneNumber: string (optional) - User's phone
+//   - address: string (optional) - User's address
+//   - rating: number (optional) - Average rating
+//   - ratingCount: number (optional) - Number of ratings
+//   - createdAt: timestamp (required) - Creation time
+//
+// Collection: products
+// Document ID: {productId}
+// Fields:
+//   - sellerId: string (required) - UID of the seller
+//   - sellerName: string (required) - Name of the seller
+//   - name: string (required) - Product name
+//   - description: string (required) - Product description
+//   - price: number (required) - Product price
+//   - category: string (required) - Main category
+//   - subcategory: string (required) - Subcategory
+//   - images: list (required) - List of image URLs
+//   - stock: number (required) - Available stock
+//   - rating: number (optional) - Average rating
+//   - ratingCount: number (optional) - Number of ratings
+//   - status: string (required) - 'active', 'sold', 'deleted', 'pending_approval'
+//   - createdAt: timestamp (required) - Creation time
+//
+// Collection: orders
+// Document ID: {orderId}
+// Fields:
+//   - buyerId: string (required) - UID of the buyer
+//   - sellerId: string (required) - UID of the seller
+//   - productId: string (required) - ID of the product
+//   - productName: string (required) - Name of the product
+//   - price: number (required) - Price at time of purchase
+//   - quantity: number (required) - Quantity purchased
+//   - total: number (required) - Total amount
+//   - status: string (required) - 'pending', 'paid', 'shipped', 'delivered', 'cancelled'
+//   - paymentMethod: string (required) - Method used for payment
+//   - deliveryMethod: string (required) - Method used for delivery
+//   - createdAt: timestamp (required) - Creation time
+//
+// Collection: chats
+// Document ID: {chatId}
+// Fields:
+//   - participants: list (required) - List of UIDs participating in the chat
+//   - lastMessage: string (optional) - Last message text
+//   - updatedAt: timestamp (required) - Last update time
+//
+// Collection: chats/{chatId}/messages
+// Document ID: {messageId}
+// Fields:
+//   - chatId: string (required) - ID of the parent chat
+//   - senderId: string (required) - UID of the sender
+//   - text: string (optional) - Message text
+//   - imageUrl: string (optional) - Optional image URL
+//   - createdAt: timestamp (required) - Message time
+//
+// ===============================================================
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+         (request.auth.token.email == "Joelsonfernando91@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(['uid', 'email', 'displayName', 'photoURL', 'role', 'phoneNumber', 'address', 'rating', 'ratingCount', 'createdAt']) &&
+             data.uid == request.auth.uid &&
+             data.email == request.auth.token.email &&
+             isValidEmail(data.email) &&
+             data.role in ['buyer', 'seller', 'admin'] &&
+             (data.role != 'admin' || isAdmin());
+    }
+
+    function isValidProduct(data) {
+      return hasRequiredFields(['sellerId', 'name', 'price', 'category', 'status', 'createdAt']) &&
+             data.sellerId == request.auth.uid &&
+             data.price is number && data.price >= 0 &&
+             data.status in ['active', 'sold', 'deleted', 'pending_approval'];
+    }
+
+    function isValidOrder(data) {
+      return hasRequiredFields(['buyerId', 'sellerId', 'productId', 'total', 'status', 'createdAt']) &&
+             data.buyerId == request.auth.uid &&
+             data.status in ['pending', 'paid', 'shipped', 'delivered', 'cancelled'];
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if (isOwner(userId) || isAdmin()) && isValidUser(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /products/{productId} {
+      allow read: if true;
+      allow create: if isAuthenticated() && isValidProduct(request.resource.data);
+      allow update: if isAuthenticated() && (request.auth.uid == resource.data.sellerId || isAdmin()) && isValidProduct(request.resource.data);
+      allow delete: if isAuthenticated() && (request.auth.uid == resource.data.sellerId || isAdmin());
+    }
+
+    match /orders/{orderId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.buyerId || request.auth.uid == resource.data.sellerId || isAdmin());
+      allow create: if isAuthenticated() && isValidOrder(request.resource.data);
+      allow update: if isAuthenticated() && (request.auth.uid == resource.data.buyerId || request.auth.uid == resource.data.sellerId || isAdmin());
+    }
+
+    match /chats/{chatId} {
+      allow read: if isAuthenticated() && request.auth.uid in resource.data.participants;
+      allow create: if isAuthenticated() && request.auth.uid in request.resource.data.participants;
+      allow update: if isAuthenticated() && request.auth.uid in resource.data.participants;
+
+      match /messages/{messageId} {
+        allow read: if isAuthenticated() && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+        allow create: if isAuthenticated() && request.auth.uid == request.resource.data.senderId && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+      }
+    }
+  }
+}
